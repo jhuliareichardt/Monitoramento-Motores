@@ -1,0 +1,96 @@
+#include <WiFi.h> // Biblioteca para conectar o ESP32 ao Wi-Fi
+#include <PubSubClient.h> // Biblioteca para usar o protocolo MQTT
+#include <DHT.h> // Biblioteca para o sensor DHT (temperatura)
+#include <LiquidCrystal_I2C.h> // Biblioteca para usar o display LCD com I2C
+
+const char* ssid = "Wokwi-GUEST"; // Nome da rede Wi-Fi
+const char* password = ""; // Senha da rede (vazia no Wokwi)
+const char* mqtt_server = "broker.emqx.io"; // Endereço do broker MQTT
+const char* topic = "telemetria/motores/jhu"; // onde os dados serão enviados
+
+// --------DEFINIR PINOS --------
+#define DHTPIN 15 // Pino onde o DHT22 está conectado
+#define DHTTYPE DHT22 // Tipo do sensor DHT
+#define POT_VIB 34 // Pino do potenciômetro (simula vibração)
+#define POT_CORR 35 // Pino do potenciômetro (simula corrente)
+
+WiFiClient espClient;  // Cria cliente Wi-Fi
+PubSubClient client(espClient); // Cria cliente MQTT usando o Wi-Fi
+DHT dht(DHTPIN, DHTTYPE); // Cria o sensor DHT
+LiquidCrystal_I2C lcd(0x27, 16, 2); // Define LCD (endereço 0x27, 16 colunas, 2 linhas)
+
+// -------- WIFI --------
+void setup_wifi() {  
+  WiFi.begin(ssid, password);   // Inicia conexão com o Wi-Fi
+    while (WiFi.status() != WL_CONNECTED) { // Enquanto não conectar
+    delay(500); // Espera meio segundo
+  }
+}
+
+// -------- MQTT --------
+void reconnect() {  
+  while (!client.connected()) { // Enquanto não estiver conectado ao broker
+    String clientId = "ESP32Client-"; // Cria nome do cliente
+    clientId += String(random(0xffff), HEX); // Adiciona número aleatório
+    client.connect(clientId.c_str());  // Tenta conectar no broker
+  }
+}
+
+void setup() { 
+  Serial.begin(115200); // Inicia comunicação serial (para ver no monitor)
+  pinMode(12, OUTPUT);   // Define pino 4 como saída (LED)
+
+  dht.begin(); // Inicia o sensor DHT
+
+  lcd.init(); // Inicia o LCD
+  lcd.backlight(); // Liga a luz do LCD
+  lcd.setCursor(0, 0); // Coloca cursor na primeira linha
+  lcd.print("Iniciando..."); // Mostra mensagem inicial
+
+  setup_wifi(); // Chama função para conectar no Wi-Fi
+  client.setServer(mqtt_server, 1883); // Define servidor MQTT e porta
+}
+
+void loop() {
+
+  if (!client.connected()) { // Se perder conexão com broker
+    reconnect(); // Reconecta
+  }
+  client.loop(); // Mantém comunicação MQTT ativa
+
+  float temperatura = dht.readTemperature(); // Lê temperatura do DHT
+  int vibRaw = analogRead(POT_VIB);  // Lê valor bruto da vibração
+  int corrRaw = analogRead(POT_CORR);  // Lê valor bruto da corrente
+
+  if (isnan(temperatura)) return; // Se a leitura falhar, para aqui
+
+  float vibracao = map(vibRaw, 0, 4095, 0, 100) / 100.0; // Converte vibração
+  float corrente = map(corrRaw, 0, 4095, 0, 2000) / 100.0; // Converte corrente
+ 
+  String mensagem = String(temperatura) + "," + // Junta temperatura
+                    String(vibracao) + "," +    // Junta vibração
+                    String(corrente);           // Junta corrente
+
+  // -------- MOSTRA NO LCD --------
+  lcd.clear();  // Limpa tela 
+  lcd.setCursor(0, 0); // Primeira linha
+  lcd.print("Temp:"); 
+  lcd.print(temperatura); // Mostra temperatura
+
+  lcd.setCursor(0, 1); // Segunda linha
+  lcd.print("V:");
+  lcd.print(vibracao); // Mostra vibração
+  lcd.print(" C:");
+  lcd.print(corrente); // Mostra corrente
+
+  // -------- ENVIA MQTT --------
+  client.publish(topic, mensagem.c_str()); // Envia dados para o broker
+  Serial.println("Enviado: " + mensagem);  // Mostra mensagem no monitor serial
+
+  // -------- PISCA LED --------
+  digitalWrite(12, HIGH); //Liga o Led
+  delay(200);  //Espera 200ms
+  digitalWrite(12, LOW);  //desliga o Led
+
+  delay(2000);  //Espera 2 segundos antes de repetir tudo
+}
